@@ -79,6 +79,30 @@ it('repete falhas transitórias e não expõe o token em erro de conexão', func
     expect($calls)->toBe(3); // 1 tentativa + 2 retries (padrão)
 });
 
+it('eachAluno percorre os alunos e apaga o arquivo temporário', function () {
+    Http::fake(['*/GetAlunos*' => Http::response(sponteXml('ArrayOfWsAluno',
+        '<wsAluno><AlunoID>1</AlunoID></wsAluno><wsAluno><AlunoID>2</AlunoID></wsAluno><wsAluno><AlunoID>3</AlunoID></wsAluno>'
+    ))]);
+
+    $before = glob(sys_get_temp_dir().'/sponte-alunos-*') ?: [];
+
+    $ids = [];
+    foreach ((new SponteService)->eachAluno() as $aluno) {
+        $ids[] = $aluno['AlunoID'];
+    }
+
+    expect($ids)->toBe(['1', '2', '3'])
+        ->and(glob(sys_get_temp_dir().'/sponte-alunos-*') ?: [])->toBe($before);
+});
+
+it('eachAluno lança SponteException quando o XML quebra no meio', function () {
+    Http::fake(['*/GetAlunos*' => Http::response(
+        '<?xml version="1.0"?><ArrayOfWsAluno><wsAluno><AlunoID>1</AlunoID></wsAluno><wsAluno><AlunoID>2'
+    )]);
+
+    iterator_to_array((new SponteService)->eachAluno());
+})->throws(SponteException::class, 'XML inválido');
+
 it('lê os alunos do GetAlunos', function () {
     Http::fake(['*/GetAlunos*' => Http::response(sponteXml('ArrayOfWsAluno',
         '<wsAluno><AlunoID>1</AlunoID><Nome>A</Nome></wsAluno><wsAluno><AlunoID>2</AlunoID><Nome>B</Nome></wsAluno>'

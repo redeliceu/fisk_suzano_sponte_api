@@ -43,7 +43,9 @@ return [
             'lock_minutes' => (int) env('SPONTE_SCHEDULE_LOCK_MINUTES', 360),
 
             // Varredura completa (--all) de enrollments, financial e installment, uma vez por semana,
-            // no dia FULL_SCAN_DAY (0 = domingo ... 6 = sábado), na START_HOUR de cada command.
+            // na START_HOUR de cada command (0 = domingo ... 6 = sábado). Cada command tem o seu
+            // dia, para as varreduras longas não rodarem juntas: por padrão enrollments no
+            // FULL_SCAN_DAY, financial no dia seguinte e installment dois dias depois.
             'full_scan' => [
                 'enabled' => (bool) env('SPONTE_FULL_SCAN_ENABLED', true),
                 'day' => (int) env('SPONTE_FULL_SCAN_DAY', 0),
@@ -57,14 +59,17 @@ return [
                 'enrollments' => [
                     'every_hours' => (int) env('SPONTE_ENROLLMENTS_EVERY_HOURS', 6),
                     'start_hour' => (int) env('SPONTE_ENROLLMENTS_START_HOUR', 2),
+                    'full_scan_day' => (int) env('SPONTE_ENROLLMENTS_FULL_SCAN_DAY', (int) env('SPONTE_FULL_SCAN_DAY', 0) % 7),
                 ],
                 'financial' => [
                     'every_hours' => (int) env('SPONTE_FINANCIAL_EVERY_HOURS', 6),
                     'start_hour' => (int) env('SPONTE_FINANCIAL_START_HOUR', 3),
+                    'full_scan_day' => (int) env('SPONTE_FINANCIAL_FULL_SCAN_DAY', ((int) env('SPONTE_FULL_SCAN_DAY', 0) + 1) % 7),
                 ],
                 'installment' => [
                     'every_hours' => (int) env('SPONTE_INSTALLMENT_EVERY_HOURS', 6),
                     'start_hour' => (int) env('SPONTE_INSTALLMENT_START_HOUR', 4),
+                    'full_scan_day' => (int) env('SPONTE_INSTALLMENT_FULL_SCAN_DAY', ((int) env('SPONTE_FULL_SCAN_DAY', 0) + 2) % 7),
                 ],
             ],
         ],

@@ -13,6 +13,8 @@ class GetStudentCommand extends SponteSyncCommand
 
     protected bool $activeOnlyByDefault = false;
 
+    protected bool $needsFullRecord = true;
+
     /** Não chama a Sponte por aluno: os dados já vêm no GetAlunos. */
     protected function syncStudent(array $aluno, int $studentId): void
     {

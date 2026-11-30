@@ -16,7 +16,7 @@ it('agenda os commands em horários diferentes, a cada 6h por padrão', function
     ]);
 });
 
-it('agenda a varredura completa semanal (domingo) com o mesmo lock do ciclo frequente', function () {
+it('agenda a varredura completa em dias diferentes por command, com o mesmo lock do ciclo frequente', function () {
     $events = collect(app(Schedule::class)->events());
     $command = fn ($e) => trim(preg_replace('/^.*artisan.?\s+/', '', $e->command), "' ");
 
@@ -25,8 +25,8 @@ it('agenda a varredura completa semanal (domingo) com o mesmo lock do ciclo freq
 
     expect($full->all())->toBe([
         'enrollments --all' => '0 2 * * 0',
-        'financial --all' => '0 3 * * 0',
-        'installment --all' => '0 4 * * 0',
+        'financial --all' => '0 3 * * 1',
+        'installment --all' => '0 4 * * 2',
     ]);
 
     foreach (['enrollments', 'financial', 'installment'] as $name) {
