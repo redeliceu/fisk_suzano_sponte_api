@@ -21,8 +21,9 @@ Artisan::command('inspire', function () {
 | Padrão: student 01h, enrollments 02h, financial 03h, installment 04h, a cada 6h.
 |
 | enrollments, financial e installment processam só alunos ativos no ciclo frequente.
-| Uma vez por semana (SPONTE_FULL_SCAN_DAY, padrão domingo) rodam com --all na mesma
-| START_HOUR. A varredura usa o mesmo lock do ciclo frequente e é registrada antes dele:
+| Uma vez por semana rodam com --all, cada um no seu dia (SPONTE_<CMD>_FULL_SCAN_DAY;
+| padrão: enrollments no SPONTE_FULL_SCAN_DAY, financial no dia seguinte, installment
+| dois dias depois), na mesma START_HOUR. A varredura usa o mesmo lock do ciclo frequente e é registrada antes dele:
 | no horário em comum ela vence, e o ciclo frequente pula enquanto ela estiver rodando.
 |
 | O nome do lock inclui o caminho da instalação, para o lock de uma unidade nunca
@@ -45,7 +46,7 @@ foreach ($sponte['commands'] ?? [] as $command => $cfg) {
     if ($command !== 'student' && ($fullScan['enabled'] ?? true)) {
         Schedule::command($command, ['--all'])
             ->timezone('America/Sao_Paulo')
-            ->cron("$minute $start * * $fullScanDay")
+            ->cron("$minute $start * * ".max(0, min(6, (int) ($cfg['full_scan_day'] ?? $fullScanDay))))
             ->createMutexNameUsing($mutex)
             ->withoutOverlapping($fullScanLock)
             ->runInBackground();

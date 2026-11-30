@@ -38,7 +38,8 @@ function parcelasXml(int $conta, array $numeros): string
 
 it('por padrão consulta só alunos ativos; com --all consulta todos', function () {
     Http::fake([
-        '*/GetAlunos*' => Http::response(alunosXml([
+        // Closure: resposta nova a cada chamada (o sink consome o corpo da resposta falsa).
+        '*/GetAlunos*' => fn () => Http::response(alunosXml([
             ['AlunoID' => 1, 'Situacao' => 'Ativo'],
             ['AlunoID' => 2, 'Situacao' => 'Inativo'],
             ['AlunoID' => 3, 'Situacao' => 'ATIVO'],
@@ -106,6 +107,17 @@ it('uma falha num aluno não interrompe os demais', function () {
         ->assertSuccessful();
 
     expect(Installment::count())->toBe(1);
+});
+
+it('XML do GetAlunos quebrado encerra o command com erro antes das chamadas por aluno', function () {
+    Http::fake([
+        '*/GetAlunos*' => Http::response('<?xml version="1.0"?><ArrayOfWsAluno><wsAluno><AlunoID>1</AlunoID><Situacao>Ativo</Situacao></wsAluno><wsAluno>'),
+        '*/GetParcelas*' => Http::response(parcelasXml(10, [1])),
+    ]);
+
+    $this->artisan('installment')->expectsOutputToContain('abortado')->assertFailed();
+
+    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'GetParcelas'));
 });
 
 it('falha no GetAlunos encerra o command com erro, sem o token na saída', function () {

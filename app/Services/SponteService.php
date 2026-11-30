@@ -38,44 +38,69 @@ class SponteService
     }
 
     /**
-     * Todos os alunos da unidade (~19 MB em produção). Lido em streaming com XMLReader.
+     * Todos os alunos da unidade como lista (usado pela API /api/alunos).
+     * Os commands usam eachAluno(), que não mantém a lista inteira em memória.
      */
     public function getAlunos(): array
     {
-        $response = $this->get('GetAlunos', 'Nome=', alunos: true);
+        return iterator_to_array($this->eachAluno(), false);
+    }
 
-        $previous = libxml_use_internal_errors(true);
+    /**
+     * Percorre os alunos um a um.
+     *
+     * A resposta do GetAlunos (~19 MB no sponte_api) vai para um arquivo temporário e é
+     * lida em fluxo com XMLReader: nem o XML nem a lista de alunos ficam inteiros na memória.
+     * Erro de XML no meio do arquivo lança SponteException ao chegar nele.
+     *
+     * @return \Generator<int, array>
+     */
+    public function eachAluno(): \Generator
+    {
+        $path = tempnam(sys_get_temp_dir(), 'sponte-alunos-');
 
         try {
+            $this->get('GetAlunos', 'Nome=', alunos: true, sink: $path);
+
+            clearstatcache(true, $path);
+
+            if (! is_file($path) || filesize($path) === 0) {
+                throw new SponteException('GetAlunos: resposta vazia da Sponte.');
+            }
+
+            $previous = libxml_use_internal_errors(true);
+            libxml_clear_errors();
             $reader = new \XMLReader;
 
-            if (! $reader->XML($response->body())) {
-                throw new SponteException('GetAlunos: resposta não é um XML válido.');
-            }
+            try {
+                if (! $reader->open($path)) {
+                    throw new SponteException('GetAlunos: resposta não é um XML válido.');
+                }
 
-            $students = [];
+                while ($reader->read()) {
+                    if ($reader->nodeType === \XMLReader::ELEMENT && $reader->localName === 'wsAluno') {
+                        $node = simplexml_load_string($reader->readOuterXml());
 
-            while ($reader->read()) {
-                if ($reader->nodeType === \XMLReader::ELEMENT && $reader->localName === 'wsAluno') {
-                    $node = simplexml_load_string($reader->readOuterXml());
-
-                    if ($node !== false) {
-                        $students[] = json_decode(json_encode($node), true) ?: [];
+                        if ($node !== false) {
+                            yield json_decode(json_encode($node), true) ?: [];
+                        }
                     }
                 }
+
+                $errors = libxml_get_errors();
+
+                if ($errors !== []) {
+                    throw new SponteException('GetAlunos: XML inválido ('.trim($errors[0]->message).').');
+                }
+            } finally {
+                $reader->close();
+                libxml_clear_errors();
+                libxml_use_internal_errors($previous);
             }
-
-            $errors = libxml_get_errors();
-            $reader->close();
-
-            if ($errors !== []) {
-                throw new SponteException('GetAlunos: XML inválido ('.trim($errors[0]->message).').');
-            }
-
-            return $students;
         } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
+            if (is_file($path)) {
+                @unlink($path);
+            }
         }
     }
 
@@ -175,7 +200,7 @@ class SponteService
     /**
      * GET autenticado, com timeout, retry e falha tratada. Nunca devolve resposta com erro.
      */
-    protected function get(string $method, ?string $search = null, bool $alunos = false): Response
+    protected function get(string $method, ?string $search = null, bool $alunos = false, ?string $sink = null): Response
     {
         $query = [
             'nCodigoCliente' => $this->codigoCliente,
@@ -187,7 +212,14 @@ class SponteService
         }
 
         try {
-            $response = $this->request($alunos)->get("$this->apiUrl/$method", $query);
+            $request = $this->request($alunos);
+
+            if ($sink !== null) {
+                // Corpo gravado direto em arquivo, sem passar pela memória.
+                $request->sink($sink);
+            }
+
+            $response = $request->get("$this->apiUrl/$method", $query);
         } catch (ConnectionException $e) {
             throw new SponteException("$method: falha de conexão com a Sponte ({$this->sanitize($e->getMessage())}).");
         } catch (RequestException $e) {

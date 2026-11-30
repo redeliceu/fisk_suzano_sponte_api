@@ -10,8 +10,12 @@ use Illuminate\Console\Command;
 use Throwable;
 
 /**
- * Base dos commands de sincronização: baixa a lista de alunos e processa um a um,
+ * Base dos commands de sincronização: percorre os alunos do GetAlunos e processa um a um,
  * isolando falhas por aluno e terminando com um resumo da execução.
+ *
+ * Memória: o GetAlunos é lido em fluxo (SponteService::eachAluno). Commands que só precisam
+ * do ID ($needsFullRecord = false) guardam apenas ID e situação de cada aluno e liberam o
+ * XML antes de começar as chamadas por aluno, que duram até horas.
  */
 abstract class SponteSyncCommand extends Command
 {
@@ -25,6 +29,12 @@ abstract class SponteSyncCommand extends Command
      */
     protected bool $activeOnlyByDefault = true;
 
+    /**
+     * true: syncStudent recebe o registro completo do GetAlunos, processado em fluxo.
+     * false: recebe só AlunoID e Situacao, coletados antes do processamento.
+     */
+    protected bool $needsFullRecord = false;
+
     /** Sincroniza um aluno. Exceções lançadas aqui contam como falha só desse aluno. */
     abstract protected function syncStudent(array $aluno, int $studentId): void;
 
@@ -35,39 +45,65 @@ abstract class SponteSyncCommand extends Command
         $this->summary = new SyncSummary($this->getName(), $full ? 'completo' : 'ativos');
 
         try {
-            $alunos = $sponte->getAlunos();
+            $alunos = $this->needsFullRecord
+                ? $sponte->eachAluno()
+                : $this->collectIds($sponte->eachAluno());
+
+            foreach ($alunos as $aluno) {
+                $this->process($aluno, $full);
+            }
         } catch (SponteException $e) {
+            // Falha no GetAlunos (download ou XML): o que já foi processado fica gravado.
             $this->summary->abort($this, $e);
 
             return self::FAILURE;
         }
 
-        foreach ($alunos as $aluno) {
-            $studentId = SponteData::id($aluno['AlunoID'] ?? null);
-
-            if ($studentId === null) {
-                $this->summary->skip();
-
-                continue;
-            }
-
-            if (! $full && ! SponteData::isActive($aluno['Situacao'] ?? null)) {
-                $this->summary->outOfScope++;
-
-                continue;
-            }
-
-            $this->summary->students++;
-
-            try {
-                $this->syncStudent($aluno, $studentId);
-            } catch (Throwable $e) {
-                $this->summary->fail($studentId, $e);
-            }
-        }
-
         $this->summary->finish($this);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Lê o GetAlunos inteiro guardando só o necessário. Termina a leitura (e apaga o arquivo
+     * temporário) antes das chamadas por aluno.
+     */
+    protected function collectIds(iterable $alunos): array
+    {
+        $selected = [];
+
+        foreach ($alunos as $aluno) {
+            $selected[] = [
+                'AlunoID' => $aluno['AlunoID'] ?? null,
+                'Situacao' => $aluno['Situacao'] ?? null,
+            ];
+        }
+
+        return $selected;
+    }
+
+    protected function process(array $aluno, bool $full): void
+    {
+        $studentId = SponteData::id($aluno['AlunoID'] ?? null);
+
+        if ($studentId === null) {
+            $this->summary->skip();
+
+            return;
+        }
+
+        if (! $full && ! SponteData::isActive($aluno['Situacao'] ?? null)) {
+            $this->summary->outOfScope++;
+
+            return;
+        }
+
+        $this->summary->students++;
+
+        try {
+            $this->syncStudent($aluno, $studentId);
+        } catch (Throwable $e) {
+            $this->summary->fail($studentId, $e);
+        }
     }
 }
