@@ -30,6 +30,9 @@ class SyncSummary
     /** Alunos fora do filtro de ativos (não consultados nesta execução). */
     public int $outOfScope = 0;
 
+    /** Registros com AlunoID já visto na mesma execução (o GetAlunos às vezes repete alunos). */
+    public int $repeated = 0;
+
     /** Origem do GetAlunos: baixado ou reaproveitado_<N>min (download do student no mesmo ciclo). */
     public ?string $getAlunos = null;
 
@@ -68,6 +71,7 @@ class SyncSummary
 
     public function toArray(): array
     {
+        // repetidos só aparece quando há; getalunos fica no fim para não quebrar buscas antigas.
         return [
             'modo' => $this->mode,
             'alunos' => $this->students,
@@ -77,8 +81,10 @@ class SyncSummary
             'sem_mudanca' => $this->unchanged,
             'ignorados' => $this->skipped,
             'falhas' => $this->failed,
-            'duracao_s' => round(microtime(true) - $this->startedAt, 1),
-        ] + ($this->getAlunos !== null ? ['getalunos' => $this->getAlunos] : []);
+        ]
+            + ($this->repeated > 0 ? ['repetidos' => $this->repeated] : [])
+            + ['duracao_s' => round(microtime(true) - $this->startedAt, 1)]
+            + ($this->getAlunos !== null ? ['getalunos' => $this->getAlunos] : []);
     }
 
     /** Escreve o resumo no console e no log `sponte`. */

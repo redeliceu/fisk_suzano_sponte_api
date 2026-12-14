@@ -30,9 +30,30 @@ class GetStudentCommand extends SponteSyncCommand
     /** @var array<int, array> linhas mapeadas do lote atual, por student_id */
     protected array $batch = [];
 
+    /** @var array<int, true> AlunoIDs já vistos nesta execução */
+    protected array $seen = [];
+
+    /** @var array<int, true> AlunoIDs já contados (criado/alterado/sem mudança/falha) em lote anterior */
+    protected array $counted = [];
+
+    public function handle(SponteService $sponte): int
+    {
+        // A instância do command pode ser reaproveitada no mesmo processo (ex.: testes).
+        $this->batch = $this->seen = $this->counted = [];
+
+        return parent::handle($sponte);
+    }
+
     protected function syncStudent(array $aluno, int $studentId): void
     {
-        // Mesmo AlunoID repetido no lote: vale o último.
+        // O GetAlunos pode trazer o mesmo AlunoID mais de uma vez (211 no sponte_api em
+        // 14/12/2026). Vale o último registro; os repetidos entram só em `repetidos`, para
+        // alunos = criados + alterados + sem_mudanca + falhas + repetidos.
+        if (isset($this->seen[$studentId])) {
+            $this->summary->repeated++;
+        }
+
+        $this->seen[$studentId] = true;
         $this->batch[$studentId] = ['student_id' => $studentId] + $this->map($aluno);
 
         if (count($this->batch) >= $this->batchSize()) {
@@ -100,13 +121,17 @@ class GetStudentCommand extends SponteSyncCommand
         $rows = $this->batch;
         $this->batch = [];
 
+        // Já contados em lote anterior (AlunoID repetido): gravados se mudaram, sem contar de novo.
+        $alreadyCounted = array_intersect_key($rows, $this->counted);
+        $this->counted += array_fill_keys(array_keys($rows), true);
+
         try {
             $existing = Student::query()
                 ->whereIn('student_id', array_keys($rows))
                 ->get()
                 ->keyBy('student_id');
         } catch (Throwable $e) {
-            $this->saveOneByOne($rows);
+            $this->saveOneByOne($rows, $alreadyCounted);
 
             return;
         }
@@ -117,14 +142,15 @@ class GetStudentCommand extends SponteSyncCommand
 
         foreach ($rows as $id => $row) {
             $current = $existing->get($id);
+            $count = ! isset($alreadyCounted[$id]);
 
             if ($current === null) {
-                $created++;
+                $created += (int) $count;
                 $toWrite[] = $row;
             } elseif ($this->differs($current->getAttributes(), $row)) {
-                $updated++;
+                $updated += (int) $count;
                 $toWrite[] = $row;
-            } else {
+            } elseif ($count) {
                 $this->summary->unchanged++;
             }
         }
@@ -139,17 +165,20 @@ class GetStudentCommand extends SponteSyncCommand
             $this->summary->updated += $updated;
         } catch (Throwable $e) {
             // Um aluno inválido derruba o lote inteiro: regrava um a um para isolar a falha.
-            $this->saveOneByOne(array_column($toWrite, null, 'student_id'));
+            $this->saveOneByOne(array_column($toWrite, null, 'student_id'), $alreadyCounted);
         }
     }
 
     /** Caminho de segurança: um updateOrCreate por aluno, com falha isolada. */
-    protected function saveOneByOne(array $rows): void
+    protected function saveOneByOne(array $rows, array $alreadyCounted = []): void
     {
         foreach ($rows as $id => $row) {
             try {
                 $student = Student::updateOrCreate(['student_id' => $id], array_diff_key($row, ['student_id' => true]));
-                $this->summary->saved($student);
+
+                if (! isset($alreadyCounted[$id])) {
+                    $this->summary->saved($student);
+                }
             } catch (Throwable $e) {
                 $this->summary->fail($id, $e);
             }

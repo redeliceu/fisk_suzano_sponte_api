@@ -99,3 +99,22 @@ it('grava o lote pendente quando o XML do GetAlunos quebra no meio', function ()
 
     expect(Student::count())->toBe(2);
 });
+
+it('conta AlunoID repetido à parte, no mesmo lote e em lotes diferentes, e vale o último registro', function () {
+    // lote de 2: [1, 1] → mesmo lote; [2, 3] e depois [1] → repetido de lote anterior
+    fakeAlunos([
+        ['AlunoID' => 1, 'Nome' => 'Ana'],
+        ['AlunoID' => 1, 'Nome' => 'Ana Maria'],
+        ['AlunoID' => 2, 'Nome' => 'Bia'],
+        ['AlunoID' => 3, 'Nome' => 'Caio'],
+        ['AlunoID' => 1, 'Nome' => 'Ana Paula'],
+    ]);
+
+    // alunos = criados + alterados + sem_mudanca + falhas + repetidos
+    $this->artisan('student')
+        ->expectsOutputToContain('alunos=5 fora_do_filtro=0 criados=3 alterados=0 sem_mudanca=0 ignorados=0 falhas=0 repetidos=2 ')
+        ->assertSuccessful();
+
+    expect(Student::count())->toBe(3)
+        ->and(Student::where('student_id', 1)->value('name'))->toBe('Ana Paula');
+});
