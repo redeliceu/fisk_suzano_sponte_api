@@ -38,6 +38,9 @@ abstract class SponteSyncCommand extends Command
     /** Sincroniza um aluno. Exceções lançadas aqui contam como falha só desse aluno. */
     abstract protected function syncStudent(array $aluno, int $studentId): void;
 
+    /** Chamado depois do último aluno (também em abort): grava o que estiver acumulado. */
+    protected function afterSync(): void {}
+
     public function handle(SponteService $sponte): int
     {
         $this->sponte = $sponte;
@@ -53,12 +56,15 @@ abstract class SponteSyncCommand extends Command
                 $this->process($aluno, $full);
             }
         } catch (SponteException $e) {
-            // Falha no GetAlunos (download ou XML): o que já foi processado fica gravado.
+            // Falha no GetAlunos (download ou XML): o que já foi processado fica gravado,
+            // inclusive o que estiver acumulado em lote.
+            $this->afterSync();
             $this->summary->abort($this, $e);
 
             return self::FAILURE;
         }
 
+        $this->afterSync();
         $this->summary->finish($this);
 
         return self::SUCCESS;

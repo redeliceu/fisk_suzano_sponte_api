@@ -30,6 +30,9 @@ return [
             'retry_delay_ms' => (int) env('SPONTE_HTTP_RETRY_DELAY_MS', 1000),
         ],
 
+        // Alunos por lote no command student (um upsert por lote).
+        'student_batch_size' => (int) env('SPONTE_STUDENT_BATCH_SIZE', 500),
+
         // Situações consideradas "ativas" no ciclo frequente (campo Situacao do GetAlunos).
         'active_statuses' => array_values(array_filter(array_map(
             'trim',
