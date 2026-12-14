@@ -35,6 +35,12 @@ abstract class SponteSyncCommand extends Command
      */
     protected bool $needsFullRecord = false;
 
+    /**
+     * GetAlunos compartilhado no ciclo (SponteService::eachAluno): o student baixa e guarda
+     * (ALUNOS_REFRESH); os demais reaproveitam o arquivo recente (ALUNOS_REUSE).
+     */
+    protected string $alunosMode = SponteService::ALUNOS_REUSE;
+
     /** Sincroniza um aluno. Exceções lançadas aqui contam como falha só desse aluno. */
     abstract protected function syncStudent(array $aluno, int $studentId): void;
 
@@ -49,21 +55,24 @@ abstract class SponteSyncCommand extends Command
 
         try {
             $alunos = $this->needsFullRecord
-                ? $sponte->eachAluno()
-                : $this->collectIds($sponte->eachAluno());
+                ? $sponte->eachAluno($this->alunosMode)
+                : $this->collectIds($sponte->eachAluno($this->alunosMode));
 
             foreach ($alunos as $aluno) {
+                $this->summary->getAlunos ??= $sponte->alunosSource;
                 $this->process($aluno, $full);
             }
         } catch (SponteException $e) {
             // Falha no GetAlunos (download ou XML): o que já foi processado fica gravado,
             // inclusive o que estiver acumulado em lote.
+            $this->summary->getAlunos ??= $sponte->alunosSource;
             $this->afterSync();
             $this->summary->abort($this, $e);
 
             return self::FAILURE;
         }
 
+        $this->summary->getAlunos ??= $sponte->alunosSource;
         $this->afterSync();
         $this->summary->finish($this);
 

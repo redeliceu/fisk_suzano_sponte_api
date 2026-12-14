@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Student;
+use App\Services\SponteService;
 use App\Support\SponteData as D;
 use Throwable;
 
@@ -22,6 +23,9 @@ class GetStudentCommand extends SponteSyncCommand
     protected bool $activeOnlyByDefault = false;
 
     protected bool $needsFullRecord = true;
+
+    /** Abre o ciclo: sempre baixa o GetAlunos e guarda para os outros commands. */
+    protected string $alunosMode = SponteService::ALUNOS_REFRESH;
 
     /** @var array<int, array> linhas mapeadas do lote atual, por student_id */
     protected array $batch = [];

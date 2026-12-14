@@ -30,6 +30,14 @@ return [
             'retry_delay_ms' => (int) env('SPONTE_HTTP_RETRY_DELAY_MS', 1000),
         ],
 
+        // GetAlunos compartilhado no ciclo: o student baixa e guarda o arquivo; enrollments,
+        // financial e installment reaproveitam se ele tiver até MINUTES minutos (senão baixam).
+        // Padrão 240: o installment (04h) usa o download do student (01h). 0 desliga.
+        'alunos_reuse' => [
+            'minutes' => (int) env('SPONTE_ALUNOS_REUSE_MINUTES', 240),
+            'path' => storage_path('app/sponte/getalunos.xml'),
+        ],
+
         // Alunos por lote no command student (um upsert por lote).
         'student_batch_size' => (int) env('SPONTE_STUDENT_BATCH_SIZE', 500),
 

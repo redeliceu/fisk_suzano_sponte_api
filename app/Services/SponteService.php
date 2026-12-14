@@ -21,6 +21,16 @@ use Throwable;
  */
 class SponteService
 {
+    /** Modos do eachAluno (ver lá). */
+    public const ALUNOS_LIVE = 'live';
+
+    public const ALUNOS_REFRESH = 'refresh';
+
+    public const ALUNOS_REUSE = 'reuse';
+
+    /** De onde veio a última lista do eachAluno: 'baixado' ou 'reaproveitado_<N>min'. */
+    public ?string $alunosSource = null;
+
     protected string $apiUrl;
 
     protected ?string $token;
@@ -49,58 +59,128 @@ class SponteService
     /**
      * Percorre os alunos um a um.
      *
-     * A resposta do GetAlunos (~19 MB no sponte_api) vai para um arquivo temporário e é
-     * lida em fluxo com XMLReader: nem o XML nem a lista de alunos ficam inteiros na memória.
+     * A resposta do GetAlunos (~19 MB no sponte_api) vai para um arquivo e é lida em fluxo
+     * com XMLReader: nem o XML nem a lista de alunos ficam inteiros na memória.
      * Erro de XML no meio do arquivo lança SponteException ao chegar nele.
+     *
+     * Modos (GetAlunos compartilhado entre os commands do mesmo ciclo):
+     *  - ALUNOS_LIVE: baixa, lê e apaga (API /api/alunos);
+     *  - ALUNOS_REFRESH: baixa e, se a leitura terminar sem erro, guarda o arquivo (student);
+     *  - ALUNOS_REUSE: lê o arquivo guardado se tiver até SPONTE_ALUNOS_REUSE_MINUTES;
+     *    senão baixa e guarda, como no REFRESH (enrollments, financial, installment).
+     * Com SPONTE_ALUNOS_REUSE_MINUTES=0 os três modos se comportam como ALUNOS_LIVE.
+     *
+     * $this->alunosSource diz de onde veio a lista ('baixado' ou 'reaproveitado_<N>min').
      *
      * @return \Generator<int, array>
      */
-    public function eachAluno(): \Generator
+    public function eachAluno(string $mode = self::ALUNOS_LIVE): \Generator
     {
-        $path = tempnam(sys_get_temp_dir(), 'sponte-alunos-');
+        $cache = $this->alunosCachePath();
+        $shared = $mode !== self::ALUNOS_LIVE && $cache !== null;
+
+        if ($shared && $mode === self::ALUNOS_REUSE && ($age = $this->cacheAgeMinutes($cache)) !== null) {
+            $this->alunosSource = "reaproveitado_{$age}min";
+
+            yield from $this->readAlunos($cache);
+
+            return;
+        }
+
+        if ($shared && ! is_dir(dirname($cache))) {
+            @mkdir(dirname($cache), 0775, true);
+        }
+
+        // Mesmo diretório do arquivo guardado: o rename no fim é atômico.
+        $path = tempnam($shared && is_dir(dirname($cache)) ? dirname($cache) : sys_get_temp_dir(), 'sponte-alunos-');
+        $this->alunosSource = 'baixado';
+        $complete = false;
 
         try {
             $this->get('GetAlunos', 'Nome=', alunos: true, sink: $path);
 
-            clearstatcache(true, $path);
+            yield from $this->readAlunos($path);
 
-            if (! is_file($path) || filesize($path) === 0) {
-                throw new SponteException('GetAlunos: resposta vazia da Sponte.');
-            }
-
-            $previous = libxml_use_internal_errors(true);
-            libxml_clear_errors();
-            $reader = new \XMLReader;
-
-            try {
-                if (! $reader->open($path)) {
-                    throw new SponteException('GetAlunos: resposta não é um XML válido.');
-                }
-
-                while ($reader->read()) {
-                    if ($reader->nodeType === \XMLReader::ELEMENT && $reader->localName === 'wsAluno') {
-                        $node = simplexml_load_string($reader->readOuterXml());
-
-                        if ($node !== false) {
-                            yield json_decode(json_encode($node), true) ?: [];
-                        }
-                    }
-                }
-
-                $errors = libxml_get_errors();
-
-                if ($errors !== []) {
-                    throw new SponteException('GetAlunos: XML inválido ('.trim($errors[0]->message).').');
-                }
-            } finally {
-                $reader->close();
-                libxml_clear_errors();
-                libxml_use_internal_errors($previous);
-            }
+            $complete = true;
         } finally {
-            if (is_file($path)) {
+            // Só guarda um arquivo lido até o fim sem erro; quem estiver lendo o anterior
+            // continua no arquivo antigo (no Linux o rename não afeta arquivos já abertos).
+            if ($complete && $shared && @rename($path, $cache)) {
+                @chmod($cache, 0664);
+            } elseif (is_file($path)) {
                 @unlink($path);
             }
+        }
+    }
+
+    /** Caminho do GetAlunos guardado, ou null se o reaproveitamento estiver desligado. */
+    protected function alunosCachePath(): ?string
+    {
+        $path = (string) config('services.sponte.alunos_reuse.path');
+
+        return $this->reuseMinutes() > 0 && $path !== '' ? $path : null;
+    }
+
+    protected function reuseMinutes(): int
+    {
+        return max(0, (int) config('services.sponte.alunos_reuse.minutes', 0));
+    }
+
+    /** Idade em minutos do arquivo guardado, ou null se não existir, estiver vazio ou vencido. */
+    protected function cacheAgeMinutes(string $path): ?int
+    {
+        clearstatcache(true, $path);
+
+        if (! is_file($path) || filesize($path) === 0) {
+            return null;
+        }
+
+        $age = intdiv(max(0, time() - (int) filemtime($path)), 60);
+
+        return $age <= $this->reuseMinutes() ? $age : null;
+    }
+
+    /**
+     * Lê um arquivo do GetAlunos em fluxo.
+     *
+     * @return \Generator<int, array>
+     */
+    protected function readAlunos(string $path): \Generator
+    {
+        clearstatcache(true, $path);
+
+        if (! is_file($path) || filesize($path) === 0) {
+            throw new SponteException('GetAlunos: resposta vazia da Sponte.');
+        }
+
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        $reader = new \XMLReader;
+
+        try {
+            if (! $reader->open($path)) {
+                throw new SponteException('GetAlunos: resposta não é um XML válido.');
+            }
+
+            while ($reader->read()) {
+                if ($reader->nodeType === \XMLReader::ELEMENT && $reader->localName === 'wsAluno') {
+                    $node = simplexml_load_string($reader->readOuterXml());
+
+                    if ($node !== false) {
+                        yield json_decode(json_encode($node), true) ?: [];
+                    }
+                }
+            }
+
+            $errors = libxml_get_errors();
+
+            if ($errors !== []) {
+                throw new SponteException('GetAlunos: XML inválido ('.trim($errors[0]->message).').');
+            }
+        } finally {
+            $reader->close();
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
         }
     }
 
