@@ -173,3 +173,30 @@ it('financial grava cada conta a receber do aluno', function () {
 
     expect(\App\Models\Financial::pluck('student_name', 'account_receive_id')->all())->toBe([31 => 'Ana', 32 => 'Ana']);
 });
+
+it('enrollments grava uma matrícula fixa por contrato, qualquer que seja a ordem da Sponte', function () {
+    $matricula = fn ($curso, $turma) => "<wsMatricula><AlunoID>1</AlunoID><ContratoID>700</ContratoID><CursoID>$curso</CursoID><TurmaID>$turma</TurmaID><NomeTurma>T$turma</NomeTurma></wsMatricula>";
+    $xml = fn (array $itens) => '<?xml version="1.0"?><ArrayOfWsMatricula xmlns="http://api.sponteeducacional.net.br/">'.implode('', $itens).'</ArrayOfWsMatricula>';
+
+    // mesmo contrato com 3 matrículas; a ordem muda entre as execuções
+    $GLOBALS['__matriculas'] = $xml([$matricula(107, 1546), $matricula(4, 1229), $matricula(4, 1100)]);
+
+    Http::fake([
+        '*/GetAlunos*' => fn () => Http::response(alunosXml([['AlunoID' => 1]])),
+        '*/GetMatriculas*' => fn () => Http::response($GLOBALS['__matriculas']),
+    ]);
+
+    $this->artisan('enrollments')
+        ->expectsOutputToContain('criados=1 alterados=0 sem_mudanca=0 ignorados=0 falhas=0 repetidos=2 ')
+        ->assertSuccessful();
+
+    expect(Enrollment::count())->toBe(1)
+        ->and(Enrollment::first()->only(['course_id', 'class_id']))->toBe(['course_id' => 4, 'class_id' => 1100]);
+
+    $GLOBALS['__matriculas'] = $xml([$matricula(4, 1100), $matricula(4, 1229), $matricula(107, 1546)]);
+
+    // ordem diferente, mesma escolha: nada é regravado
+    $this->artisan('enrollments')
+        ->expectsOutputToContain('criados=0 alterados=0 sem_mudanca=1 ignorados=0 falhas=0 repetidos=2 ')
+        ->assertSuccessful();
+});

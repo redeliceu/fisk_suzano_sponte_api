@@ -13,15 +13,7 @@ class GetEnrollmentsCommand extends SponteSyncCommand
 
     protected function syncStudent(array $aluno, int $studentId): void
     {
-        foreach ($this->sponte->getMatriculas($studentId) as $matricula) {
-            $contractId = SponteData::id($matricula['ContratoID'] ?? null);
-
-            if ($contractId === null) {
-                $this->summary->skip();
-
-                continue;
-            }
-
+        foreach ($this->onePerContract($this->sponte->getMatriculas($studentId)) as $contractId => $matricula) {
             $enrollment = Enrollment::updateOrCreate(
                 ['enrollments_id' => $contractId],
                 [
@@ -46,5 +38,53 @@ class GetEnrollmentsCommand extends SponteSyncCommand
 
             $this->summary->saved($enrollment);
         }
+    }
+
+    /**
+     * A tabela guarda uma linha por contrato (enrollments_id = ContratoID, único), mas a
+     * Sponte pode devolver mais de uma matrícula no mesmo contrato (ex.: curso regular junto
+     * com outro curso em outra turma; 59 contratos no itaqua em 17/12/2026). Antes, uma
+     * sobrescrevia a outra a cada ciclo. Agora vale sempre a mesma: menor CursoID e, no
+     * empate, menor TurmaID (IDs ausentes ou <= 0 ficam por último). As demais entram em
+     * `repetidos` no resumo.
+     *
+     * @return array<int, array> matrícula escolhida, por ContratoID
+     */
+    protected function onePerContract(array $matriculas): array
+    {
+        $chosen = [];
+
+        foreach ($matriculas as $matricula) {
+            $contractId = SponteData::id($matricula['ContratoID'] ?? null);
+
+            if ($contractId === null) {
+                $this->summary->skip();
+
+                continue;
+            }
+
+            if (! isset($chosen[$contractId])) {
+                $chosen[$contractId] = $matricula;
+
+                continue;
+            }
+
+            $this->summary->repeated++;
+
+            if ($this->rank($matricula) < $this->rank($chosen[$contractId])) {
+                $chosen[$contractId] = $matricula;
+            }
+        }
+
+        return $chosen;
+    }
+
+    /** Ordem de escolha dentro do contrato: [CursoID, TurmaID], ausentes por último. */
+    protected function rank(array $matricula): array
+    {
+        return [
+            SponteData::id($matricula['CursoID'] ?? null) ?? PHP_INT_MAX,
+            SponteData::id($matricula['TurmaID'] ?? null) ?? PHP_INT_MAX,
+        ];
     }
 }

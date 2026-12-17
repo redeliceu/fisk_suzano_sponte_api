@@ -30,7 +30,7 @@ class SyncSummary
     /** Alunos fora do filtro de ativos (não consultados nesta execução). */
     public int $outOfScope = 0;
 
-    /** Registros com AlunoID já visto na mesma execução (o GetAlunos às vezes repete alunos). */
+    /** Registros descartados por repetição: AlunoID já visto (student) ou outra matrícula do mesmo contrato (enrollments). */
     public int $repeated = 0;
 
     /** Origem do GetAlunos: baixado ou reaproveitado_<N>min (download do student no mesmo ciclo). */
